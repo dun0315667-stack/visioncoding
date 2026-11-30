@@ -1944,6 +1944,121 @@ PL이 만든 하드코딩은 callODP(홈택스 스크래핑 API) 4건을 주석 
 - [ ] 배포리스트 엑셀 작성
 - [ ] MT 실기기 테스트
 
+---
+
+## 2026-11-30
+
+### [MCI] 사업자 가심사 결과 수신 — 해결
+- **상태**: 해결
+- **증상**: fpd1347(사업자 상품) 가심사 결과가 TOT_LN_LMT_AM=0, LN_LS_JTR=0, LN_PRD_MTCN=0으로 계속 나옴
+- **DB 확인**: INQ_STSC=3 (가심사부결), NTC_TGRM_NATV_NO=611300000392 (역거래 수신 완료)
+- **원인**: 담당부서 쪽 처리 이슈 (코드 문제 아님). 답변 수일 대기 후 해결
+- **config 확인**: `aflcnC: "fco0001": PD301` 매핑 정상. 제휴사 단위 매핑이라 상품별 차이 없음
+- **결과**: 가심사 결과 정상 산출 확인
+
+### [BRIDGE] 사업자 당행 대출신청 브릿지URL 분석 — 완료
+- **상태**: 분석 완료, 기획 wrsc 대기
+- **현재 구조** (fctcb1300tS.java):
+  ```java
+  // line 75: PD003(직장인)과 PD301(사업자)이 || 로 묶여 동일 brpgUrl 사용
+  if("PD003".equals(aflcnWrsC) || "PD301".equals(aflcnWrsC)) {
+      if(!"05".equals(chnlCd)) {
+          brpgUrl = "40000950";                    // PT(앱) wrsc 서비스코드
+      } else {
+          brpgUrl = TIUtil.getNhbUrl("03", "11");  // MT(웹) URL
+      }
+  }
+  ```
+- **대출신청 후 이동 분기** (JSP):
+  ```javascript
+  // KFTC_ORG_C == "011" (농협은행) → gotoNhWrc(res.brpgUrl)
+  // KFTC_ORG_C == "440"/"449" (보험) → gotoInsurance(res.brpgUrl)
+  ```
+- **gotoNhWrc 함수 분석** (JSP):
+  ```javascript
+  function gotoNhWrc(wrsc) {
+      // wrsc 없으면 하드코딩 fallback
+      if(!wrsc) {
+          if("${wrsTrDsc}" == "11") {
+              if("${WRSAMN}" == "fpd0001" || "${WRSAMN}" == "fpd0002") {
+                  wrsc = "40000571";    // 직장인 신용대출
+              } else {
+                  wrsc = "40000950";    // NH렛시작엔 등
+              }
+          }
+      }
+      var sendParams = {
+          funcName: "goService",
+          targetServiceId: "BFBCA0020R",
+          params: {psnFncWrsC: wrsc}      // wrsc 동일
+      };
+      if("${appGbn}" == "A") {
+          sendParams.callee = "BF";       // 올뱅
+      } else {
+          sendParams.caller = "BF";       // 스뱅
+      }
+  }
+  ```
+- **핵심 발견**:
+  1. **올뱅/스뱅 구분 불필요** — gotoNhWrc에서 같은 wrsc 사용, callee/caller만 다름
+  2. **MT(웹) 변경 불필요** — 기존대로 유지
+  3. **PT(앱) wrsc 하나만** 기획에서 받으면 됨
+- **config yml URL 섹션 확인**:
+  ```yaml
+  URL:
+    "01":    # 스마트뱅킹 (cusCtcChanC)
+      "11": "40000571"    # 신용대출
+      "12": "40000571"    # 신용대환
+    "02":    # 올원뱅크
+      "11": "40000571"    # 신용대출 (01과 동일)
+    "03":    # 모바일웹
+      "11": "https://smartdev.nonghyup.com:48660"
+  ```
+  - 01(스뱅)과 02(올뱅)이 동일한 wrsc 사용 → 올뱅/스뱅 구분 불필요 재확인
+  - "40000950"은 config에 없음 — 서버단(fctcb1300tS) 하드코딩
+- **cusCtcChanC 코드 체계**:
+  - JSP: `appGbn == "S"` → "01"(스뱅), `appGbn == "A"` → "02"(올뱅)
+  - fctcb1300tS: `chnlCd == "05"` → MT 판단 (config URL 조회 키 "03"과는 다른 코드 체계)
+  - **기존 "03" 세팅**: config 키와 getNhbUrl 호출 파라미터가 매칭되므로 기능적 영향 없음
+
+#### 수정 계획 (기획 wrsc 수신 후)
+**1. fctcb1300tS — PD301 분기 분리**
+```java
+if("PD003".equals(aflcnWrsC)) {
+    if(!"05".equals(chnlCd)) {
+        brpgUrl = "40000950";
+    } else {
+        brpgUrl = TIUtil.getNhbUrl("03", "11");
+    }
+} else if("PD301".equals(aflcnWrsC)) {
+    if(!"05".equals(chnlCd)) {
+        brpgUrl = "기획에서 받을 wrsc";        // PT(앱) 사업자 전용
+    } else {
+        brpgUrl = TIUtil.getNhbUrl("03", "11");  // MT는 기존대로
+    }
+}
+```
+
+**2. JSP gotoNhWrc — 하드코딩 fallback에 사업자 추가**
+```javascript
+if("${WRSAMN}" == "fpd0001" || "${WRSAMN}" == "fpd0002") {
+    wrsc = "40000571";
+} else if("${WRSAMN}" == "fpd1347") {
+    wrsc = "기획에서 받을 wrsc";    // 사업자 상품
+} else {
+    wrsc = "40000950";
+}
+```
+
+**3. (선택) config yml URL 섹션에 사업자용 항목 추가**
+
+### 남은 할 일
+- [ ] 기획팀에서 사업자 당행 PT wrsc 서비스코드 수신 → 코드 적용
+- [ ] 스크래핑 권한 부여 후 MCI 4필드 실데이터 재테스트
+- [ ] TS-CP-0031 나머지 케이스(002~004, 006) 진행
+- [ ] 배포리스트 엑셀 작성
+- [ ] MT 실기기 테스트
+
 <!-- 템플릿
 ### [카테고리] 제목
 - **상태**: 해결 / 미해결 / 보류

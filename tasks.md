@@ -2020,6 +2020,20 @@ PL이 만든 하드코딩은 callODP(홈택스 스크래핑 API) 4건을 주석 
   - JSP: `appGbn == "S"` → "01"(스뱅), `appGbn == "A"` → "02"(올뱅)
   - fctcb1300tS: `chnlCd == "05"` → MT 판단 (config URL 조회 키 "03"과는 다른 코드 체계)
   - **기존 "03" 세팅**: config 키와 getNhbUrl 호출 파라미터가 매칭되므로 기능적 영향 없음
+- **getNhbUrl "03" vs chnlCd "05" 최종 분석**:
+  - `getNhbUrl(String chnlCd, String itemCd)` → 파라미터명이 chnlCd이지만 실제로는 config 조회 키
+  - `TIUtil.getNhbUrl("03", "11")` → `J011.URL.03.11` → config에서 MT용 URL 반환
+  - fctcb1300tS의 `chnlCd`(cusCtcChanC에서 조회, MT="05")와 config 키 "03"은 별개 코드 체계
+  - **결론**: 호출부에서 직접 "03" 리터럴을 넘기므로 기능적 문제 없음. 혼동의 여지만 있을 뿐
+- **wrsTrDsc(상품거래구분코드) 체계**:
+  - config URL의 두 번째 키: 11=신용신규, 12=신용대환, 51=주담대신규, 52=주담대대환
+  - **WRS_RQ_DSC(상품신청구분코드)와 다름**: 상품관리테이블의 WRS_RQ_DSC는 10/20 체계
+  - wrsTrDsc는 RQAMN 테이블에서 조회됨 (fctcb1300tS line 69)
+  - **사업자(fpd1347)도 신용대출이므로 wrsTrDsc="11" 유지** → JSP fallback도 wrsTrDsc=="11" 분기 안에 추가
+- **PD003 brpgUrl 흐름 (else if "011" 경로)**:
+  - PD003이 아닌 당행상품(fncorgC=="011")은 마지막 else if에서 처리
+  - `else if("011".equals(fncorgC) && "05".equals(chnlCd))` → `getNhbUrl("03","11")`
+  - PD003/PD301은 상단 if에서 먼저 잡히므로 이 else if까지 도달하지 않음
 
 #### 수정 계획 (기획 wrsc 수신 후)
 **1. fctcb1300tS — PD301 분기 분리**

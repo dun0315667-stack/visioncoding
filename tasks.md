@@ -2121,12 +2121,111 @@ if("${WRSAMN}" == "fpd0001" || "${WRSAMN}" == "fpd0002") {
 - 목표: 사업자(PD301) 보낼 때 직장인 상품(PD001 등)도 List에 묶어서 발송
 - 방법: for문의 상품 세팅 부분 최소 수정 (reqLoanLimitTc 분기가 각 상품 필드를 알아서 처리)
 
+### [MCI] 볼륨작업 — 사업자(PD301) 가심사요청 시 직장인(PD001) 추가 발송
+- **상태**: 로컬 테스트 완료, dev 배포 대기
+- **배경**: PL 지시 "너무 크게 수정되지않는선에 list화 시켜서 최소의 분기로 전문을 보내도록 해보래"
+- **목적**: 사업자(PD301) 가심사요청 시 직장인(PD001) 상품도 같이 MCI 전문 발송 (볼륨 확보)
+
+#### 수정 파일 및 코드
+
+**1. fctcb1100tS.java → reqLoanLimitTc()**
+- 사업자 분기(`jonCls="5" && wrsTrDsc="11"`)에서 callBusinessMciEai 후 callMciEai 추가 호출
+```java
+if(isWorker) {
+    fctcb1101tS.callMciEai(mapIn, resultBodyMap, requestMap, false);
+} else if ("5".equals(jonCls) && "11".equals(wrsTrDsc)) {
+    // 사업자 전문 전송
+    fctcb1101tS.callBusinessMciEai(mapIn, resultBodyMap, requestMap);
+    // 직장인 전문 추가 전송 (볼륨작업)
+    HashMap<String, Object> workerMap = new HashMap<>(requestMap);
+    workerMap.put("jonCls", "");  // setMciBody에서 else 분기 타게 → aflcnWrsC 사용
+    fctcb1101tS.callMciEai(mapIn, new HashMap<>(resultBodyMap), workerMap, true);
+} else {
+    fctcb1101tS.insertInLmtResult(requestMap, "0", isWorker, false);
+}
+```
+- **핵심**: `workerMap.put("jonCls", "")` — 직장인 전문의 setMciBody에서 else 분기 타서 aflcnWrsC(=PD001) 사용
+- **핵심**: `new HashMap<>(resultBodyMap)` — 복사본 사용 (HashMap 참조 전달로 원본 오염 방지)
+
+**2. fctcb1101tS.java → callBusinessMciEai()**
+- 사업자 4필드 조회+put을 setBusinessLoanMciBody 호출 **앞으로** 이동
+```java
+// 1. 먼저 4필드 조회+put (setBusinessLoanMciBody보다 앞에!)
+String cmprRqSqno = TIUtil.safeTrim(mapIn, "cmprRqSqno");
+HashMap<String, Object> hometaxMap = fctcb1100tD.getHometaxBzmnData(cmprRqSqno);
+bodyMap.put("io_dh_business_id", TIUtil.safeTrim(hometaxMap, "io_dh_business_id"));
+bodyMap.put("comm_bzmn_yn", TIUtil.safeTrim(hometaxMap, "comm_bzmn_yn"));
+bodyMap.put("nts_pnp_bzcc", TIUtil.safeTrim(hometaxMap, "nts_pnp_bzcc"));
+bodyMap.put("io_ptax_dlq_yn", TIUtil.safeTrim(hometaxMap, "io_ptax_dlq_yn"));
+// 2. 그 다음 MCI body 생성
+DataMap eaiMap = new DataMap<>();
+eaiMap.setIn(this.setBusinessLoanMciBody(mapIn, bodyMap, insertMap));
+```
+- **이유**: setBusinessLoanMciBody가 bodyMap을 소비하므로 4필드를 먼저 넣어야 전문에 포함됨
+
+**3. fctcb1101tS.java → callMciEai() — skipDupInsert 파라미터 추가**
+- 시그니처: `callMciEai(HashMap mapIn, HashMap resultBodyMap, HashMap requestMap, boolean skipDupInsert)`
+- 하위 호출부에서 insertInLmtResult 스킵:
+```java
+} else {
+    if(!skipDupInsert) {
+        this.insertInLmtResult(requestMap, tgrmNatvNo, true, isError);
+    }
+}
+```
+
+**4. fctcb1101tS.java → insertPmdDlvrorgData() — skipDupInsert 파라미터 추가**
+- 시그니처: `insertPmdDlvrorgData(HashMap<String, Object> mapIn, boolean skipDupInsert)`
+- 내부 INSERT를 if로 감싸기:
+```java
+if(!skipDupInsert) {
+    int resultCount = TIUtil.insDlvrorgHist(insertMap);
+    if (resultCount == 0) {
+        throw new BizException("FCTI000013");
+    }
+}
+```
+
+**5. fctcb1101tS.java → setMciBody() — 상품코드 분기 (기존, 수정 없음)**
+```java
+String jonCls = TIUtil.safeTrim(requestMap, "jonCls");
+if("5".equals(jonCls)) {
+    ontackLnWrsCfc = TIUtil.getEffcCore("aflcnC", TIUtil.safeTrim(requestMap, "aflcnC"));
+    // → yml에서 fco0001 → PD301 고정
+} else {
+    ontackLnWrsCfc = NHBCibStringUtil.getTrimToBlank(TIUtil.safeTrim(requestMap, "aflcnWrsC"), "");
+    // → requestMap의 aflcnWrsC 그대로 사용 (PD001 등)
+}
+```
+- workerMap에서 `jonCls=""` 했으므로 else 타서 PD001 정상 세팅
+
+#### DuplicateKeyException 해결 (2건)
+
+| 테이블 | PK | 원인 | 해결 |
+|--------|-----|------|------|
+| TB_EF_FC_CH_LMT_INQAMN | TR_DT, WK_MM, CMPR_RQ_SQNO, AFLCN_C, AFLCN_WRS_AMN_C | SELECT-INSERT가 제휴사 전체 상품 한번에 INSERT → 2번 호출 시 PK 중복 | callMciEai에 skipDupInsert=true로 insertInLmtResult 스킵 |
+| TB_EF_FC_CI_PMD_DLVRORG | PK_EF_FC_CI_PMD_DLVRORG | callMciEai 흐름 안에서 2번 실행 → PK 위배 | insertPmdDlvrorgData에 skipDupInsert=true로 INSERT 스킵 |
+
+#### 테스트 결과 (로컬)
+- **사업자 전문 (RCIS9593IR)**: ontact_ln_wrs_cfc=PD301, rqr_tr_tpc="03", 사업자 4필드 정상 ✓
+- **직장인 전문 (RCIS9590IR)**: ontact_ln_wrs_cfc=PD001, rqr_tr_tpc="01", 사업자 4필드 미포함 ✓
+- **MCI 송신 2건** (100번 로그 2건) ✓
+- **역거래 수신 2건** (200/400번 로그 각 2건) ✓
+- **DuplicateKeyException 0건** (skipDupInsert 적용 후) ✓
+
+#### 핵심 원리
+- HashMap은 참조 전달 → 복사본(`new HashMap<>()`) 사용 필수
+- setMciBody의 jonCls 분기가 상품코드 결정 → workerMap에서 jonCls 비워서 직장인 분기 유도
+- SELECT-INSERT 구조 테이블은 동일 키로 2번 호출 불가 → skipDupInsert로 2번째 스킵
+
 ### 남은 할 일
+- [ ] 볼륨작업 dev 배포 후 실데이터 테스트
 - [ ] 기획팀에서 사업자 당행 PT wrsc 서비스코드 수신 → 코드 적용
 - [ ] 스크래핑 권한 부여 후 MCI 4필드 실데이터 재테스트
 - [ ] TS-CP-0031 나머지 케이스(002~004, 006) 진행
 - [ ] 배포리스트 엑셀 작성
 - [ ] MT 실기기 테스트
+- [ ] 하드코딩 코드 전부 원복 (커밋 전)
 
 <!-- 템플릿
 ### [카테고리] 제목

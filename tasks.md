@@ -2073,6 +2073,61 @@ if("${WRSAMN}" == "fpd0001" || "${WRSAMN}" == "fpd0002") {
 - [ ] 배포리스트 엑셀 작성
 - [ ] MT 실기기 테스트
 
+---
+
+## 2026-12-14
+
+### [MCI] 직장인/사업자 당행상품 전문 JSON 비교 — 팀장 요청
+- **상태**: 완료
+- **배경**: 팀장이 당행상품 직장인/사업자 전문의 JSON 데이터 로그 비교 + 직장인 상품 3개가 개별 전문인지 확인 요청
+- **목적**: 사업자(PD301) 보낼 때 직장인(PD001) 상품도 List에 묶어서 보내는 볼륨작업 구상 → 필드 구조 차이 파악 필요
+
+#### 전문 구조 비교
+- **직장인**: RCIS9590IR_IN_MST — flat 구조 (모든 필드가 한 레벨)
+- **사업자**: RCIS9593IR_IN_MST — 중첩 구조 (pfmidata/rcosidata/svcidata 그룹)
+- **구조 차이 원인**: MCI 전문 DTO 설계 자체가 다름 (황희중 과장 등록)
+
+#### 주요 필드 차이
+| 필드 | 직장인 (9590) | 사업자 (9593) |
+|------|-------------|-------------|
+| rqr_tr_tpc | "01" (직장인 신규) | "03" (사업자 신규) |
+| ontact_ln_wrs_cfc | PD001 | PD301 |
+
+- **사업자 전용 4필드**: io_dh_business_id(사업자번호), nts_pnp_bzcc(국세청업종코드), io_ptax_dlq_yn(세금체납여부), comm_bzmn_yn(공동사업자여부)
+- **직장인 전용 4필드**: naf_empl_form_c(고용형태코드), ontact_jbgrp_cfc(직군구분코드), wkp_bzno(직장사업자번호), ontact_hlth_isr_ent_dsc(건강보험가입구분)
+
+#### 상품별 개별 전문 발송 확인 (코드 근거)
+- **파일**: fcccb1100tS.java → execute() 메소드
+- **구조**: `for (int i = 0; i < fisCodeList.size(); i++)` 안에서 제휴사별로 분기
+  - line 302: `tgrCode="3" && fisCode="010"` → 카드론 `fctcb2100tS.reqCardLoanLimitTc`
+  - line 309: `tgrCode="3" && fisCode="011"` → 당행 `fctcb1100tS.reqLoanLimitTc`
+  - line 317: else → 대외계
+- **결론**: for문 안에서 `inMap = new HashMap<>()` 생성 후 개별 호출 → **상품별 개별 전문 발송**
+- **PD001 1건만 보인 이유**: SELECT 쿼리에 row=1 조건 있어서
+
+#### reqLoanLimitTc 내부 분기 (fctcb1100tS.java)
+- `isWorker = true` → `fctcb1101tS.callMciEai` (직장인 전문 9590)
+- `jonCls="5" && wrsTrDsc="11"` → 사업자 4필드 세팅(hometaxMap) → `fctcb1101tS.callBusinessMciEai` (사업자 전문 9593)
+- else → 부결 처리 (`insertInLmtResult`)
+- **핵심**: 분기가 메소드 안에서 이미 분리되어 있어서, 볼륨작업으로 PD001을 List에 추가해도 각 상품은 isWorker/jonCls 분기를 타고 맞는 MCI 전문으로 나감 → 필드 충돌 없음
+
+#### 역거래(결과통지) 구조
+- **발송(IN)**: 상품별 개별 전문 (fisCodeList for문, 상품당 1건)
+- **수신(역거래)**: 직장인/사업자 구분 없이 동일 경로 (fctcb1200tC/tS/tD, 분기 없음)
+- **이유**: 보낼 때는 직장인/사업자 필드가 다르니까 전문 분리, 받을 때는 한도/금리 결과가 동일 형태이므로 통합
+
+#### 볼륨작업 방향 (팀장 구상)
+- 현재: 직장인(9590) 따로, 사업자(9593) 따로 개별 전문
+- 목표: 사업자(PD301) 보낼 때 직장인 상품(PD001 등)도 List에 묶어서 발송
+- 방법: for문의 상품 세팅 부분 최소 수정 (reqLoanLimitTc 분기가 각 상품 필드를 알아서 처리)
+
+### 남은 할 일
+- [ ] 기획팀에서 사업자 당행 PT wrsc 서비스코드 수신 → 코드 적용
+- [ ] 스크래핑 권한 부여 후 MCI 4필드 실데이터 재테스트
+- [ ] TS-CP-0031 나머지 케이스(002~004, 006) 진행
+- [ ] 배포리스트 엑셀 작성
+- [ ] MT 실기기 테스트
+
 <!-- 템플릿
 ### [카테고리] 제목
 - **상태**: 해결 / 미해결 / 보류

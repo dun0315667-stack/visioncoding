@@ -2218,8 +2218,93 @@ if("5".equals(jonCls)) {
 - setMciBody의 jonCls 분기가 상품코드 결정 → workerMap에서 jonCls 비워서 직장인 분기 유도
 - SELECT-INSERT 구조 테이블은 동일 키로 2번 호출 불가 → skipDupInsert로 2번째 스킵
 
+### [MCI] 볼륨작업 PL 피드백 반영 — 구조 재설계 적용 완료
+
+#### PL 피드백 (3건)
+1. **workerMap/new HashMap 불필요**: "객체 또 생성할 이유 없다" → requestMap 직접 사용으로 변경
+2. **boolean skipDupInsert 위험**: "boolean 파라미터로 분기하면 안 된다" → 파라미터 제거
+3. **try-catch DuplicateKeyException 금지**: "오류를 내버리는 거 자체가 잘못" → 구조적으로 중복 INSERT가 안 나게 수정
+
+#### PL 지시 방향
+> "사업자 분기 안에서 직장인 먼저 전문 전송하고, 사업자 전문때 jonCls '5'를 사용해서 한도조회관리내역테이블/공마데테이블 적재를 한번만 하게 하라"
+
+#### 핵심 발견: insertMciData 내부 구조
+```
+insertMciData(insertMap, ...) {
+    1) 송수신내역 저장 — 항상 (전문ID가 PK, 중복 없음)
+       this.insert(insertMap, ...);
+    
+    2) 한도조회내역 저장 — insertInLmtResult 호출
+       this.insertInLmtResult(requestMap, ...);
+}
+```
+- **이전에는 insertMciData와 insertInLmtResult가 별개 호출로 알고 있었음** → 실제로는 insertMciData 안에 insertInLmtResult가 포함
+- 이 구조를 활용하면 insertMciData 내부에서 jonCls 조건으로 insertInLmtResult만 스킵 가능
+
+#### 최종 확정 수정 — jonCls="5" 조건 분기 (적용 완료)
+
+**reqLoanLimitTc (fctcb1100tS.java):**
+```java
+if(isWorker) {
+    fctcb1101tS.callMciEai(mapIn, resultBodyMap, requestMap);
+} else if ("5".equals(jonCls) && "11".equals(wrsTrDsc)){
+    // 직장인 전문 추가
+    fctcb1101tS.callMciEai(mapIn, resultBodyMap, requestMap);
+    // 사업자 전문 전송
+    fctcb1101tS.callBusinessMciEai(mapIn, resultBodyMap, requestMap);
+} else {
+    fctcb1101tS.insertInLmtResult(requestMap, "0", isWorker, false);
+}
+```
+- workerMap 제거, requestMap 직접 사용
+- skipDupInsert 파라미터 제거, callMciEai 시그니처 원복
+
+**insertMciData 내부 (fctcb1101tS.java):**
+```java
+// 1) 송수신내역 저장 — 항상
+this.insert(insertMap, ...);
+
+// 2) 한도조회내역 저장 — jonCls "5"면 스킵
+String jonCls = TIUtil.safeTrim(requestMap, "jonCls");
+if (!"5".equals(jonCls)) {
+    this.insertInLmtResult(requestMap, ...);
+}
+```
+
+**callBusinessMciEai 하단 (fctcb1101tS.java):**
+```java
+this.insertMciData(insertMap, ...);  // 송수신 OK + insertInLmtResult 스킵됨
+
+// 공마데 — jonCls "5"면 스킵
+String jonCls = TIUtil.safeTrim(requestMap, "jonCls");
+if (!"5".equals(jonCls)) {
+    this.insertPmdDlvrorgData(insertMap);
+}
+```
+
+#### 최종 볼륨 흐름 표
+
+| 단계 | jonCls | 송수신(insertMciData) | 한도조회(insertInLmtResult) | 공마데(insertPmdDlvrorgData) |
+|------|--------|---------------------|--------------------------|---------------------------|
+| callMciEai (직장인) | `""` | 9590 적재 | 적재 | 적재 |
+| callBusinessMciEai (사업자) | `"5"` | 9593 적재 | **스킵** | **스킵** |
+
+#### 이전 방식 vs 최종 방식
+
+| | 이전 (skipDupInsert) | 최종 (jonCls 조건) |
+|---|---|---|
+| 새 변수/파라미터 | boolean skipDupInsert 추가 | 없음 (기존 jonCls 사용) |
+| HashMap 복사 | new HashMap<>(requestMap) 필요 | 불필요 |
+| 분기 위치 | callMciEai 내부 | insertMciData 내부 + callBusinessMciEai 하단 |
+| PL 평가 | "boolean 위험" | PL 지시에 정확히 부합 |
+
+#### 미확인 사항
+- for문에서 같은 제휴사가 상품별로 2번 도는 경우, callMciEai가 2번 호출돼서 한도조회내역이 또 중복날 수 있음
+- for문이 제휴사 단위로 도는 거면 이 수정만으로 끝. 상품 단위면 추가 확인 필요
+
 ### 남은 할 일
 - [ ] 볼륨작업 dev 배포 후 실데이터 테스트
+- [ ] for문 반복 시 동일 제휴사 한도조회내역 중복 테스트
 - [ ] 기획팀에서 사업자 당행 PT wrsc 서비스코드 수신 → 코드 적용
 - [ ] 스크래핑 권한 부여 후 MCI 4필드 실데이터 재테스트
 - [ ] TS-CP-0031 나머지 케이스(002~004, 006) 진행

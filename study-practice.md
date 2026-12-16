@@ -579,6 +579,7 @@ $("#share").on("click", function(){
 | 8 | MCI 필드 세팅 경로 & ARIA 속성 | [ ] | |
 | 9 | DOM 셀렉터 검증 & 팝업 포커스 제어 | [ ] | |
 | 10 | JavaScript 기초 — 함수 선언, 화살표 함수, 문법 에러 | [ ] | |
+| 11 | Git 실수 복구 — reset, revert, force push | [ ] | |
 
 ---
 
@@ -733,6 +734,86 @@ name = '다른이름';  // 에러!
 - [ ] 콘솔에서 `const c = 1; c = 2;` → 에러 확인
 
 **세션 10 완료 기준**: function/화살표 함수 차이를 설명할 수 있고, 콜백에 코드를 넣을 때 괄호 짝을 스스로 맞출 수 있으며, 문법 에러가 파일 전체를 죽이는 구조를 이해함
+
+---
+
+## 세션 11: Git 실수 복구 — reset, revert, force push
+
+### 11-1. 상황: 잘못된 브랜치 병합
+
+```
+feature/channel 브랜치에서 작업 중
+→ 실수로 다른 브랜치를 병합 (SourceTree에서 클릭 실수)
+→ 53개 커밋이 내 브랜치에 추가됨
+→ 아직 push 안 한 상태
+```
+
+### 11-2. 해결: git reset --hard (푸시 전 전용)
+
+```bash
+# 잘못된 시도: HEAD~1 → 병합 커밋 1개만 되돌림, 53개 커밋은 그대로
+git reset --hard HEAD~1
+
+# 올바른 해결: 리모트 원래 위치로 완전 복원
+git reset --hard origin/feature/channel
+```
+
+**핵심 차이:**
+| 명령어 | 의미 | 결과 |
+|--------|------|------|
+| `HEAD~1` | 현재에서 커밋 1개 뒤로 | 병합 커밋만 취소, 가져온 53개는 남음 |
+| `origin/브랜치명` | 리모트 상태 그대로 | 완전히 원래 상태로 복원 |
+
+**reset --hard가 안전한 조건**: 아직 push 안 했을 때만. push 후에는 다른 사람 작업에 영향.
+
+### 11-3. 푸시 후 실수 복구: git revert
+
+```bash
+# 병합 커밋을 되돌리는 새 커밋 생성
+git revert -m 1 <병합커밋해시>
+
+# -m 1 = "첫 번째 부모(내 브랜치)를 기준으로 되돌려라"
+# 새 커밋이 생성됨 → 이력에 "되돌렸다"는 기록 남음
+# 그 후 정상적으로 push
+git push
+```
+
+**reset vs revert 비교:**
+| | git reset --hard | git revert |
+|---|---|---|
+| 동작 | 커밋 자체를 삭제 | 되돌리는 새 커밋 생성 |
+| 이력 | 삭제됨 (없었던 일) | 남음 (실수+복구 둘 다 기록) |
+| push 전 | O 안전 | O 안전 |
+| push 후 | X 위험 (force push 필요) | O 안전 |
+| 다른 사람 영향 | force push 시 충돌 위험 | 없음 |
+
+### 11-4. force push — 왜 위험한가
+
+```bash
+git push --force  # 절대 함부로 쓰지 마
+```
+
+- 리모트 이력을 내 로컬로 덮어씀
+- 다른 사람이 이미 pull 했으면 → 그 사람 로컬과 리모트가 불일치 → 충돌
+- 특히 `main`, `master`, `develop` 같은 공유 브랜치에서 절대 금지
+- 혼자 쓰는 feature 브랜치에서만 신중하게 사용
+
+### 11-5. 실전 판단 플로우
+
+```
+실수로 병합/커밋함
+  ├─ push 안 했다 → git reset --hard origin/브랜치명 (깔끔 복원)
+  └─ push 했다
+       ├─ 아무도 안 받았다 → git revert -m 1 해시 → push (안전)
+       ├─ 누가 받았다 → git revert -m 1 해시 → push (안전, 이력 남음)
+       └─ force push? → 최후의 수단, 팀 전원 동의 필요
+```
+
+- [ ] SourceTree에서 `origin/feature/channel` 태그 위치 확인하는 법 익히기
+- [ ] `git log --oneline -5`로 현재 위치와 origin 위치 비교하기
+- [ ] `git status`에서 "ahead by N commits" 메시지 의미 이해하기
+
+**세션 11 완료 기준**: 푸시 전/후에 따라 reset과 revert를 올바르게 선택할 수 있고, force push의 위험성을 설명할 수 있음
 
 ---
 

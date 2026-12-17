@@ -221,6 +221,15 @@
 - [ ] 하드코딩 코드 전부 원복 (커밋 전)
 - [ ] scrpgSucYn 게이트: 원복 후 dev 미배포 또는 값 출처 추적
 - [ ] SourceTree MT merge 재시도 (STS 종료 후)
+- [ ] **거래제한예약기능 변경**: 접근차단을 공통코드→거래제한예약(40)으로 전환
+  - [x] fcwsm0700sC: trLimDsc 10→40 (완료)
+  - [x] fccom2001sC: trLimDsc 10→40, 2곳 (완료)
+  - [x] fcmam0000r.jsp: goHome() 조건에 trLimDsc=='40' 추가 (완료)
+  - [ ] fcmam0100sC: selectAccessBlockVal(공통코드) 블록 삭제 → getTranLimit(40) 교체
+  - [ ] **관리자팀에 TR_LIM_OBJ_ID 값 확인 필요** ("00"인지 다른 값인지) — JSP goHome() 조건에 영향
+  - [ ] CM fccob0000sS.getTranLimit 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
+- [ ] fccrm0400r.jsp 본인인증: attcNum 초기화 이벤트 — 키패드 필드(frrNo, rrrNoFirstValue) input 이벤트 테스트
+- [ ] 콜트리 프로그램 시트 작성 — 담당 화면부터
 
 ---
 

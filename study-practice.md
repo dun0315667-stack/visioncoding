@@ -1129,3 +1129,81 @@ if(!$("#userName").val().trim() ||
 - **같은 함수라도 호출 시점(타이밍)에 따라 적절한 검증 방식이 다르다**
 
 **세션 12 완료 기준**: errorConfig의 action 속성 역할, checkRequiredFields 동작 원리, lfPreSubmit 검증 순서, setTimeout 위치의 중요성을 설명할 수 있음
+
+---
+
+## 세션 13: 거래제한예약(40) 테스트 절차
+
+> 목표: dev 배포 후 거래제한예약 40번이 정상 동작하는지 검증
+
+### 사전 확인 — DB 데이터 존재 여부
+
+**1단계: 관리자팀이 40번 데이터를 등록했는지 확인**
+```sql
+-- 거래제한예약 마스터 테이블
+SELECT TR_LIM_SONO, TR_LIM_DSC, TR_LIM_ST_DTM, TR_LIM_ED_DTM, TR_LIM_RSNCTT, DEL_YN
+FROM TB_EF_FC_CM_TRLIM
+WHERE TR_LIM_DSC = '40'
+  AND DEL_YN = 'N';
+```
+- 결과가 없으면 → 관리자팀에 40번 등록 요청 필요
+- 결과가 있으면 → TR_LIM_ST_DTM ~ TR_LIM_ED_DTM에 현재 시간이 포함되는지 확인
+
+**2단계: 대상(OBJ) 테이블에서 TR_LIM_OBJ_ID 확인**
+```sql
+-- 거래제한예약 대상 테이블
+SELECT DTL.TR_LIM_SONO, DTL.TR_LIM_OBJ_ID, DTL.DEL_YN
+FROM TB_EF_FC_CM_TRLIM MST, TB_EF_FC_CM_TRLIM_OBJ DTL
+WHERE MST.TR_LIM_SONO = DTL.TR_LIM_SONO
+  AND MST.TR_LIM_DSC = '40'
+  AND MST.DEL_YN = 'N'
+  AND DTL.DEL_YN = 'N';
+```
+- TR_LIM_OBJ_ID가 "00"이면 → 전체 차단 (goMoAppHome 분기 정상)
+- "00"이 아니면 → JSP goHome()의 wrsTrDsc 조건에 영향. 관리자팀에 값 재확인 필요
+
+**3단계: 실제 쿼리 시뮬레이션 (selectTranLimit과 동일 조건)**
+```sql
+SELECT TR_LIM_RSNCTT
+FROM TB_EF_FC_CM_TRLIM MST, TB_EF_FC_CM_TRLIM_OBJ DTL
+WHERE MST.TR_LIM_SONO = DTL.TR_LIM_SONO
+  AND MST.DEL_YN = 'N' AND DTL.DEL_YN = 'N'
+  AND SYSDATE BETWEEN TR_LIM_ST_DTM AND TR_LIM_ED_DTM
+  AND TR_LIM_DSC = '40'
+  AND TR_LIM_OBJ_ID = '00';
+```
+- 결과가 나오면 → Java에서 deny="Y" → fcmam0000r.jsp 차단 페이지 렌더
+- 결과가 없으면 → deny가 없거나 N → 정상 접속
+
+### dev 배포 후 MT 테스트
+
+**테스트 시나리오 1: 차단 동작 확인**
+1. 관리자팀에 40번 활성 데이터 등록 요청 (현재 시간 포함하는 기간)
+2. dev MT(28700) 접속 또는 SmartDev 8700 접속
+3. 비교대출 메인(FCMAM0100R) 진입
+4. **기대 결과**: fcmam0000r.jsp 차단 페이지가 뜸
+5. 차단 페이지에서 확인 버튼 → goMoAppHome() 호출되어 앱 홈으로 이동 (wrsTrDsc=="00"일 때)
+
+**테스트 시나리오 2: 차단 해제 후 정상 접속**
+1. 관리자팀에 40번 데이터 비활성 요청 (DEL_YN='Y' 또는 기간 종료)
+2. 같은 경로로 비교대출 메인 진입
+3. **기대 결과**: 정상적으로 비교대출 메인 화면 표시
+
+**테스트 시나리오 3: 플랫폼 전체 차단(10) 동작 확인**
+1. 10번 차단이 걸려있으면 → 2차 체크에서 걸림 (기존과 동일)
+2. 40번만 없고 10번이 있으면 → 여전히 차단됨
+3. **확인 포인트**: 40번 전환이 기존 10번 체크를 깨뜨리지 않았는지
+
+### 확인해야 할 질문 (관리자팀)
+- TR_LIM_OBJ_ID 값이 "00"인지? → JSP goHome() 분기에 직접 영향
+- wrsTrDsc가 "00"이 아니면 → else 분기(navigate FCMAM0100R)로 빠져서 무한루프 가능성
+- 테스트용 40번 데이터 등록/해제 타이밍 협의
+
+### 수정 파일 체크리스트 (배포 시 확인)
+- [x] fcwsm0700sC.java — trLimDsc "40"
+- [x] fccom2001sC.java — trLimDsc "40" (2곳)
+- [x] fcmam0000r.jsp — goHome() trLimDsc=='40' 추가
+- [x] fcmam0100sC.java — getTranLimit(40) + setPageId("deny") + 기존 블록 주석 처리
+- [x] FCMAM0100R.service — deny 뷰타입 추가 + /FCCOB0000I/getTranLimit BT 서비스 추가
+
+**세션 13 완료 기준**: DB 데이터 확인 쿼리 실행, 차단/해제 시나리오 테스트 통과, TR_LIM_OBJ_ID 값 확인

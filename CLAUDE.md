@@ -225,9 +225,12 @@
   - [x] fcwsm0700sC: trLimDsc 10→40 (완료)
   - [x] fccom2001sC: trLimDsc 10→40, 2곳 (완료)
   - [x] fcmam0000r.jsp: goHome() 조건에 trLimDsc=='40' 추가 (완료)
-  - [ ] fcmam0100sC: selectAccessBlockVal(공통코드) 블록 삭제 → getTranLimit(40) 교체
+  - [x] fcmam0100sC: getTranLimit(40) 호출 추가, selectAccessBlockVal+LocalDateTime 블록 주석 처리 (완료)
+  - [x] FCMAM0100R.service: deny 뷰타입 추가 + getTranLimit BT 서비스 추가 (완료)
+  - [x] 컴파일 확인 (에러 없음)
   - [ ] **관리자팀에 TR_LIM_OBJ_ID 값 확인 필요** ("00"인지 다른 값인지) — JSP goHome() 조건에 영향
-  - [ ] CM fccob0000sS.getTranLimit 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
+  - [ ] dev 배포 후 테스트: 관리자팀 40번 데이터 등록 후 차단 동작 확인
+  - CM fccob0000sS.getTranLimit 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
 - [ ] fccrm0400r.jsp 본인인증: attcNum 초기화 이벤트 — 키패드 필드(frrNo, rrrNoFirstValue) input 이벤트 테스트
 - [ ] 콜트리 프로그램 시트 작성 — 담당 화면부터
 

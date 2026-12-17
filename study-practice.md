@@ -1206,4 +1206,137 @@ WHERE MST.TR_LIM_SONO = DTL.TR_LIM_SONO
 - [x] fcmam0100sC.java — getTranLimit(40) + setPageId("deny") + 기존 블록 주석 처리
 - [x] FCMAM0100R.service — deny 뷰타입 추가 + /FCCOB0000I/getTranLimit BT 서비스 추가
 
-**세션 13 완료 기준**: DB 데이터 확인 쿼리 실행, 차단/해제 시나리오 테스트 통과, TR_LIM_OBJ_ID 값 확인
+### 디버깅 — 값 흐름 단계별 확인 (보수적 검증)
+
+> **주의**: 아래 로그 코드는 테스트 전용. **커밋 절대 금지** (CLAUDE.md 보안 규칙 #5)
+> 테스트 완료 후 반드시 전부 삭제 확인할 것
+
+#### 체크포인트 1: fcmam0100sC.java — 파라미터 세팅 확인
+
+getTranLimit 호출 직전/직후에 임시 로그 추가:
+```java
+// ===== 테스트 전용 로그 (커밋 금지) =====
+log.info("[TEST-40] trLimDsc=" + dataMap.getIn().getValue("trLimDsc"));
+log.info("[TEST-40] wrsTrDsc=" + dataMap.getIn().getValue("wrsTrDsc"));
+
+dataMap = fccom0000sS.getTranLimit(dataMap);
+
+log.info("[TEST-40] deny=" + dataMap.getOut().getValue("deny"));
+log.info("[TEST-40] trLimDsc(out)=" + dataMap.getOut().getValue("trLimDsc"));
+log.info("[TEST-40] wrsTrDsc(out)=" + dataMap.getOut().getValue("wrsTrDsc"));
+log.info("[TEST-40] trLimRsnctt=" + dataMap.getOut().getValue("trLimRsnctt"));
+// ===== 테스트 전용 로그 끝 =====
+```
+
+**확인할 것:**
+| 체크 항목 | 기대값 | 실패 시 원인 |
+|-----------|--------|-------------|
+| trLimDsc(in) | "40" | 하드코딩 확인 |
+| wrsTrDsc(in) | SessionManagerFC에서 가져온 값 | 세션에 WRS_TR_DSC가 없으면 null/빈값 |
+| deny | "Y" (차단 시) / null 또는 "N" (정상 시) | DB 데이터 미등록 또는 기간 불일치 |
+| trLimRsnctt | 차단 사유 문자열 | SQL 결과 확인 |
+
+**wrsTrDsc가 null/빈값일 때**: getTranLimit 내부에서 TR_LIM_OBJ_ID 조건 매칭 실패 → deny 안 걸림. 이 경우 관리자팀에 OBJ_ID 값 재확인 필요
+
+#### 체크포인트 2: fccob0000sS.java — getTranLimit 내부 흐름
+
+getTranLimit 메서드 안에서 1차/2차 체크 각각 확인:
+```java
+// ===== 테스트 전용 로그 (커밋 금지) =====
+// 1차 체크 직후
+log.info("[TEST-40] 1차 결과 deny=" + dataMap.getOut().getValue("deny"));
+log.info("[TEST-40] 1차 trLimDsc=" + dataMap.getIn().getValue("trLimDsc"));
+
+// 2차 체크 (하드코딩 10, 00) 직전
+log.info("[TEST-40] 2차 체크 시작: trLimDsc=10, wrsTrDsc=00");
+// 2차 체크 직후
+log.info("[TEST-40] 2차 결과 deny=" + dataMap.getOut().getValue("deny"));
+// ===== 테스트 전용 로그 끝 =====
+```
+
+**확인할 것:**
+| 단계 | deny | 의미 |
+|------|------|------|
+| 1차 "Y" | 40번으로 차단됨 | 정상 — 관리자 접근차단 동작 |
+| 1차 null, 2차 "Y" | 10번(플랫폼 전체)으로 차단됨 | 기존 로직 정상 |
+| 둘 다 null | 차단 없음 | 정상 접속 허용 |
+
+#### 체크포인트 3: SQL 직접 실행 — 쿼리 결과 대조
+
+dev Oracle에서 아래 쿼리를 직접 돌려서 Java 로그와 대조:
+```sql
+-- 1차 체크 시뮬레이션 (40번)
+SELECT 'Y' AS deny, TR_LIM_RSNCTT
+FROM TB_EF_FC_CM_TRLIM MST, TB_EF_FC_CM_TRLIM_OBJ DTL
+WHERE MST.TR_LIM_SONO = DTL.TR_LIM_SONO
+  AND MST.DEL_YN = 'N' AND DTL.DEL_YN = 'N'
+  AND SYSDATE BETWEEN TR_LIM_ST_DTM AND TR_LIM_ED_DTM
+  AND TR_LIM_DSC = '40'
+  AND TR_LIM_OBJ_ID = '00';   -- ← 관리자팀에 확인한 실제값으로 교체
+
+-- 2차 체크 시뮬레이션 (10번, 플랫폼 전체)
+SELECT 'Y' AS deny, TR_LIM_RSNCTT
+FROM TB_EF_FC_CM_TRLIM MST, TB_EF_FC_CM_TRLIM_OBJ DTL
+WHERE MST.TR_LIM_SONO = DTL.TR_LIM_SONO
+  AND MST.DEL_YN = 'N' AND DTL.DEL_YN = 'N'
+  AND SYSDATE BETWEEN TR_LIM_ST_DTM AND TR_LIM_ED_DTM
+  AND TR_LIM_DSC = '10'
+  AND TR_LIM_OBJ_ID = '00';
+```
+
+**대조 방법:**
+- SQL 결과 있음 + Java deny="Y" → 정상
+- SQL 결과 있음 + Java deny=null → Java 코드 문제 (파라미터 전달 오류)
+- SQL 결과 없음 + Java deny="Y" → 2차 체크(10)에서 걸린 것
+- SQL 결과 없음 + Java deny=null → 차단 데이터 없음 (관리자팀 등록 확인)
+
+#### 체크포인트 4: setPageId 동작 확인
+
+```java
+// ===== 테스트 전용 로그 (커밋 금지) =====
+log.info("[TEST-40] pageId 최종=" + dataMap.getPageId());
+// ===== 테스트 전용 로그 끝 =====
+```
+
+| pageId | 의미 | 렌더링되는 JSP |
+|--------|------|---------------|
+| "deny" | 차단 | fcmam0000r.jsp (거래제한 점검 페이지) |
+| "default" | 정상 | 비교대출 메인 |
+
+#### 체크포인트 5: fcmam0000r.jsp — 차단 페이지 변수값
+
+JSP에 임시 디버그 출력 추가 (화면 상단에 표시):
+```jsp
+<%-- ===== 테스트 전용 (커밋 금지) ===== --%>
+<div style="background:red;color:white;padding:10px;font-size:12px;">
+  [DEBUG] trLimDsc=${trLimDsc} | wrsTrDsc=${wrsTrDsc} | trLimRsnctt=${trLimRsnctt}
+</div>
+<%-- ===== 테스트 전용 끝 ===== --%>
+```
+
+**확인할 것:**
+- trLimDsc가 "40"으로 표시되는지
+- wrsTrDsc가 "00"으로 표시되는지 → goHome()에서 goMoAppHome() 분기 타는 조건
+- wrsTrDsc가 빈값이면 → else 분기 → navigate("FCMAM0100R") → **무한루프 위험**
+
+#### 체크포인트 6: goHome() 분기 동작 확인
+
+차단 페이지에서 확인 버튼 클릭 시:
+```
+trLimDsc=='40' && wrsTrDsc=="00" → goMoAppHome() (앱 홈으로 이동) ✅
+trLimDsc=='40' && wrsTrDsc!="00" → navigate("FCMAM0100R") → 다시 40 체크 → 무한루프 ❌
+trLimDsc=='10' && wrsTrDsc=="00" → goMoAppHome() ✅ (기존 동작 유지)
+```
+
+**무한루프 감지**: 차단 페이지가 뜨고 확인 누른 뒤 다시 차단 페이지가 뜨면 무한루프. 즉시 중단하고 wrsTrDsc 값 확인할 것
+
+### 디버깅 로그 삭제 체크리스트 (테스트 완료 후)
+
+테스트 끝나면 아래 전부 삭제 후 커밋:
+- [ ] fcmam0100sC.java — `[TEST-40]` 로그 전부 삭제
+- [ ] fccob0000sS.java — `[TEST-40]` 로그 전부 삭제 (CM 파일이므로 더 주의)
+- [ ] fcmam0000r.jsp — 빨간 DEBUG div 삭제
+- [ ] 삭제 후 `[TEST-40]` 텍스트 검색해서 잔존 여부 최종 확인
+- [ ] 커밋 전 git diff로 테스트 코드가 안 남았는지 리뷰
+
+**세션 13 완료 기준**: DB 데이터 확인 쿼리 실행, 차단/해제 시나리오 테스트 통과, TR_LIM_OBJ_ID 값 확인, 디버깅 로그 전량 삭제 확인

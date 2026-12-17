@@ -956,3 +956,176 @@ document.querySelectorAll('.modal-window').length
 
 
 ```
+
+---
+
+## 세션 12: JSP 폼 검증 — errorConfig, checkRequiredFields, lfPreSubmit
+
+### 12-1. 문제 상황
+
+fccrm0400r.jsp (본인인증 화면)에서 PL이 발견한 버그:
+- 인증번호 6자리 입력 후 약관동의를 풀거나 이름/주민번호/휴대폰번호를 변경해도 "다음" 버튼으로 넘어감
+- 원인: `lfPreSubmit()`이 `attcNum` 비었는지만 체크하고 다른 필수값 재검증 안 함
+
+### 12-2. checkRequiredFields 함수 구조
+
+```javascript
+function checkRequiredFields(isAuthRequest) {
+    var isValid = true;
+    var $firstError = null;
+
+    // step1 안의 data-required="true"이면서 disabled 아닌 요소 순회
+    $('#step1').find('[data-required="true"]:not(:disabled)').each(function() {
+        var $el = $(this);
+        if($el.is(':checkbox')) {
+            if(!$el.is(':checked')) { isValid = false; }
+        } else {
+            if(!$el.val()) { isValid = false; }
+        }
+        if(!isValid && !$firstError) { $firstError = $el; }
+    });
+
+    if(!isValid && $firstError) {
+        var id = '#' + $firstError.attr('id');
+        var config = errorConfig[id];
+        fcPop.modalAlertOpen('안내', config.message, '확인');
+        // action이 있으면 trigger
+        $firstError.trigger(config.action);  // ← action 없으면 trigger(undefined) → TypeError
+    }
+    return isValid;
+}
+```
+
+**핵심 포인트:**
+- `[data-required="true"]:not(:disabled)` — HTML 속성 기반으로 필수값 대상 결정
+- 첫 번째 에러만 팝업 표시 (`$firstError`)
+- `errorConfig` 객체에서 에러 메시지와 액션 매핑
+
+### 12-3. errorConfig — action 속성의 역할
+
+```javascript
+var errorConfig = {
+    '#agCheckAll': {
+        message: '약관을 동의해 주세요.',
+        action: 'focus'      // ← 이게 중요
+    },
+    '#userName': {
+        message: '이름을 입력해 주세요.',
+        action: 'focus'
+    },
+    '#frrNo': {
+        message: '주민번호를 입력해 주세요.',
+        action: 'click'      // 키패드 열기
+    }
+    // ...
+};
+```
+
+**action 속성이 없으면 생기는 문제:**
+```
+checkRequiredFields → $firstError.trigger(config.action)
+                    → $firstError.trigger(undefined)
+                    → TypeError: "Cannot convert undefined or null to object at hasOwnProperty"
+                    → 오버레이(배경 딤) 깨짐
+```
+
+**action 종류별 동작:**
+| action | 동작 | 적합한 대상 |
+|--------|------|------------|
+| `'focus'` | 포커스만 이동, 값 변경 없음 | 체크박스, 일반 input |
+| `'click'` | 클릭 이벤트 발생 → 키패드 열림 | 커스텀 키패드 필드 |
+
+**체크박스에 'click' 쓰면 안 되는 이유:** 팝업 확인 → trigger('click') → 체크박스 자동 체크됨 → 사용자가 동의하지 않았는데 체크됨
+
+### 12-4. lfPreSubmit — 검증 순서
+
+```javascript
+function lfPreSubmit() {
+    if(currentStep === "STEP1") {
+        // 1. 인증번호 비었으면 리턴 (다음 버튼 무반응)
+        if($("#attcNum").val() === '') {
+            return;
+        }
+        // 2. 필수값 체크 (약관, 이름, 주민번호, 휴대폰 등)
+        if(!checkRequiredFields(true)) {
+            return;
+        }
+        // 3. 모두 통과 → 제출
+        setTimeout(() => {
+            if(!goneNext) lfSubmit();
+        }, 500);
+    } else {
+        createMemberAndLogin();
+    }
+}
+```
+
+**setTimeout 주의:**
+- `setTimeout`이 한번 걸리면 `return`으로 취소 불가
+- 모든 체크 로직은 반드시 `setTimeout` **위에** 위치해야 함
+- 아래에 넣으면: 팝업은 뜨지만 500ms 후 lfSubmit 실행됨
+
+### 12-5. 인증 후 필드 변경 방지 — 두 가지 접근법
+
+**방법 A: 값 비교 (window.verifiedData) — 실패한 접근**
+```javascript
+// 인증 성공 시 저장
+window.verifiedData = { userName: ..., frrNo: ..., ... };
+// lfPreSubmit에서 현재값과 비교
+if(현재값 !== verifiedData) { 팝업; return; }
+```
+- 문제: 커스텀 키패드가 값 세팅 시 미묘한 포맷 차이 발생
+- 같은 데이터 입력해도 비교 실패 (공백, 포맷)
+- 페이지 새로고침 후 정상 플로우에서도 오탐
+
+**방법 B: attcNum 초기화 — 채택한 접근**
+```javascript
+// 페이지 로드 시 이벤트 바인딩
+$(function() {
+    // 일반 input 필드
+    $("#userName, #phoneBack").on("input", function() {
+        $("#attcNum").val('');
+    });
+    // 셀렉트
+    $("#carrier").on("change", function() {
+        $("#attcNum").val('');
+    });
+    // 키패드 필드 (input 이벤트 먹는지 테스트 필요)
+    $("#frrNo, #rrrNoFirstValue").on("input change", function() {
+        $("#attcNum").val('');
+    });
+});
+```
+- 필드 변경 → attcNum 비워짐 → lfPreSubmit 첫줄에서 차단
+- 새 팝업/플래그/값비교 불필요
+- 키패드 필드는 input 이벤트 작동 여부 확인 필요
+
+### 12-6. fcPop.modalAlertOpen 호출 방식
+
+```javascript
+// 3파라미터: 단순 알림 (콜백 없음)
+fcPop.modalAlertOpen('안내', '메시지', '확인');
+
+// 4파라미터: 확인 누른 후 콜백 실행
+fcPop.modalAlertOpen('안내', '메시지', '확인', function() {
+    // 확인 버튼 후 실행할 코드
+});
+```
+
+### 12-7. 본인인증 필수값 체크 (별도 함수)
+
+checkRequiredFields와 별도로, 인증 요청/검증 함수에 인라인 필수값 체크가 존재:
+```javascript
+// 인증 전용 5필드 체크 (checkRequiredFields 미사용)
+if(!$("#userName").val().trim() ||
+   !($("#frrNo").val() && $("#rrrNoFirstValue").val()) ||
+   !$("#carrierTxt").text() ||
+   !$("#phoneBack").val()) {
+    // 비어있는 첫 필드에 focus/click
+    return;
+}
+```
+- checkRequiredFields를 안 쓰는 이유: 이 시점에서 attcNum이 아직 비어있어서 불필요한 에러가 걸림
+- **같은 함수라도 호출 시점(타이밍)에 따라 적절한 검증 방식이 다르다**
+
+**세션 12 완료 기준**: errorConfig의 action 속성 역할, checkRequiredFields 동작 원리, lfPreSubmit 검증 순서, setTimeout 위치의 중요성을 설명할 수 있음

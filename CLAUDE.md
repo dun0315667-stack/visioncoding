@@ -239,10 +239,24 @@
     - [ ] .service 파일: BT 서비스 `/FCCOB0000I/selectTranLimitDt` 등록
     - [ ] PL 승인 후 CM 커밋
     - [ ] dev 배포 테스트 2차: 거래제한 걸기→cbtBlock.jsp 이동+시간표시 확인
+  - **12/18 CM 로컬 구동 에러**:
+    - `ClassNotFoundException: java.lang.HashMap` → **`fccob01_sql.xml` p1001의 resultType이 `java.lang.HashMap`(잘못됨). `java.util.HashMap`으로 수정 필요**
+    - MyBatis가 resultType 클래스를 못 찾아서 DAO 빈 생성 실패 → fccob0000sS 빈 실패 → 그걸 주입받는 fcagb0100sS 등 연쇄 DI 에러
   - 호출 체인: fcmam0100sC → fccom0000sS.selectTranLimitDt() → serviceClient → CM → fccob0000sS → fccob0000D → p1001 SQL
   - CM fccob0000sS.getTranLimit 기존 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
   - Oracle HashMap 키 대소문자 주의: BLOCKSTARTDT vs blockStartDt → 로컬 디버깅으로 확인 필요
 - [ ] fccrm0400r.jsp 본인인증: attcNum 초기화 이벤트 — 키패드 필드(frrNo, rrrNoFirstValue) input 이벤트 테스트
+- [ ] **fccrm0400r.jsp goneNext 플래그 검증 (PL 지시, 다음주 진행)**
+  - **현재 코드 흐름**:
+    - `var goneNext = false;` (line 643, 전역)
+    - `lfPreSubmit()` (line 645): checkRequiredFields 통과 후 `setTimeout 500ms → if(!goneNext) lfSubmit()` 호출
+    - `lfSubmit()` (line 758): 첫 줄에 `goneNext = false` → httpSender FCCRM0410I(인증번호 검증) → 성공 시 `goneNext = true`(line 775) → STEP2 이동
+    - `createMemberAndLogin()` (line 661): `goneNext = false`(line 663)
+  - **문제점**: goneNext가 중복 submit 방지를 못 함
+    - lfSubmit 진입 시 `goneNext = false`로 리셋 → HTTP 요청 중에 다시 클릭하면 goneNext가 false라서 lfSubmit 또 호출됨
+    - goneNext = true 되는 시점(HTTP 성공 후)엔 이미 STEP2로 넘어가서 lfPreSubmit이 else 분기를 탐 → 의미 없음
+  - **수정 방향**: 중복 submit 방지하려면 lfSubmit 진입 시 true, 완료/실패 시 false로 해야 함
+  - **인증요청 5번 제한과 무관**: 5번 제한은 인증요청 버튼(btnCrNum) 핸들러나 서버에서 처리할 문제
 - [ ] 콜트리 프로그램 시트 작성 — 담당 화면부터
 
 ---

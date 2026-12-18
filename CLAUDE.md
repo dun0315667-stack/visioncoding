@@ -225,12 +225,23 @@
   - [x] fcwsm0700sC: trLimDsc 10→40 (완료)
   - [x] fccom2001sC: trLimDsc 10→40, 2곳 (완료)
   - [x] fcmam0000r.jsp: goHome() 조건에 trLimDsc=='40' 추가 (완료)
-  - [x] fcmam0100sC: getTranLimit(40) 호출 추가, selectAccessBlockVal+LocalDateTime 블록 주석 처리 (완료)
   - [x] FCMAM0100R.service: deny 뷰타입 추가 + getTranLimit BT 서비스 추가 (완료)
   - [x] 컴파일 확인 (에러 없음)
-  - [ ] **관리자팀에 TR_LIM_OBJ_ID 값 확인 필요** ("00"인지 다른 값인지) — JSP goHome() 조건에 영향
-  - [ ] dev 배포 후 테스트: 관리자팀 40번 데이터 등록 후 차단 동작 확인
-  - CM fccob0000sS.getTranLimit 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
+  - [x] TR_LIM_OBJ_ID 값 확인: DB 조인 쿼리로 "00" 확인됨
+  - [x] dev 배포 테스트 1차: wrsTrDsc null→"00" 하드코딩 필요 확인, cbtBlock.jsp forward 필요 확인
+  - **12/18 코드 재설계 (선배 피드백 반영)**:
+    - 기존 getTranLimit(String 리턴) 안 건드리고, 새 쿼리+DAO+서비스 추가 방식
+    - [x] fccob01_sql.xml: p1001 SELECT 추가 (TR_LIM_RSNCTT + blockStartDt + blockEndDt, resultType=HashMap)
+    - [x] fccob0000D.java: selectTranLimitDt DAO 메서드 추가
+    - [x] fccom0000sS.java (MT): selectTranLimitDt 서비스 메서드 추가 (serviceClient.callService → CM 호출)
+    - [x] fcmam0100sC.java: wrsTrDsc "00" + selectTranLimitDt 한 번 호출 + deny시 cbtBlock.jsp forward + formatDateTime
+    - [ ] fccob0000sS.java (CM): selectTranLimitDt 서비스 메서드 추가 (DAO 호출 + deny/날짜 out 세팅)
+    - [ ] .service 파일: BT 서비스 `/FCCOB0000I/selectTranLimitDt` 등록
+    - [ ] PL 승인 후 CM 커밋
+    - [ ] dev 배포 테스트 2차: 거래제한 걸기→cbtBlock.jsp 이동+시간표시 확인
+  - 호출 체인: fcmam0100sC → fccom0000sS.selectTranLimitDt() → serviceClient → CM → fccob0000sS → fccob0000D → p1001 SQL
+  - CM fccob0000sS.getTranLimit 기존 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
+  - Oracle HashMap 키 대소문자 주의: BLOCKSTARTDT vs blockStartDt → 로컬 디버깅으로 확인 필요
 - [ ] fccrm0400r.jsp 본인인증: attcNum 초기화 이벤트 — 키패드 필드(frrNo, rrrNoFirstValue) input 이벤트 테스트
 - [ ] 콜트리 프로그램 시트 작성 — 담당 화면부터
 

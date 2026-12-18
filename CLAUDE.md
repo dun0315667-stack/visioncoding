@@ -231,20 +231,36 @@
   - [x] dev 배포 테스트 1차: wrsTrDsc null→"00" 하드코딩 필요 확인, cbtBlock.jsp forward 필요 확인
   - **12/18 코드 재설계 (선배 피드백 반영)**:
     - 기존 getTranLimit(String 리턴) 안 건드리고, 새 쿼리+DAO+서비스 추가 방식
-    - [x] fccob01_sql.xml: p1001 SELECT 추가 (TR_LIM_RSNCTT + blockStartDt + blockEndDt, resultType=HashMap)
+    - [x] fccob01_sql.xml: p1001 SELECT 추가 (TR_LIM_RSNCTT + blockStartDt + blockEndDt, resultType=java.util.HashMap)
     - [x] fccob0000D.java: selectTranLimitDt DAO 메서드 추가
-    - [x] fccom0000sS.java (MT): selectTranLimitDt 서비스 메서드 추가 (serviceClient.callService → CM 호출)
-    - [x] fcmam0100sC.java: wrsTrDsc "00" + selectTranLimitDt 한 번 호출 + deny시 cbtBlock.jsp forward + formatDateTime
-    - [ ] fccob0000sS.java (CM): selectTranLimitDt 서비스 메서드 추가 (DAO 호출 + deny/날짜 out 세팅)
-    - [ ] .service 파일: BT 서비스 `/FCCOB0000I/selectTranLimitDt` 등록
+    - [x] fccom0000sS.java (MT): getTranLimitDt 서비스 메서드 추가 (serviceClient → `/FCCOB0000I/getTranLimitDt` → CM 호출)
+    - [x] fcmam0100sC.java: wrsTrDsc "00" + getTranLimitDt 한 번 호출 + deny시 cbtBlock.jsp forward + formatDateTime
+    - [x] FCMAM0100R.service: 호출 BT 서비스에 `/FCCOB0000I/getTranLimitDt` 등록 완료
+    - [x] fccob01_sql.xml: resultType `java.lang.HashMap` → `java.util.HashMap` 수정 완료
+    - [~] fccob0000sS.java (CM): getTranLimitDt 메서드 추가 — 코드 작성했으나 **컴파일 에러 남아있음**
+      - 리턴타입 `HashMap<String,String>` → `DataMap<String,Object>`로 변경함 (STS quick fix)
+      - 변경 후 X 표시(컴파일 에러) 발생 — `throws BizException` vs `throws Exception` 불일치 또는 import 문제 추정
+      - **월요일 확인**: 에러 메시지 확인 → throws 선언 맞추기
+      - 현재 CM 메서드 코드:
+        ```java
+        public DataMap<String, Object> getTranLimitDt(DataMap<String, Object> dataMap) throws BizException{
+            HashMap<String, String> result = fccob0000D.selectTranLimitDt(dataMap);
+            dataMap.getOut().setValue("deny", "N");
+            if(result != null) {
+                dataMap.getOut().setValue("deny", "Y");
+                dataMap.getOut().setValue("blockStartDt", result.get("BLOCKSTARTDT"));
+                dataMap.getOut().setValue("blockEndDt", result.get("BLOCKENDDT"));
+            }
+            return dataMap;
+        }
+        ```
+    - [ ] CM 컴파일 에러 해결 후 로컬 구동 재테스트
     - [ ] PL 승인 후 CM 커밋
     - [ ] dev 배포 테스트 2차: 거래제한 걸기→cbtBlock.jsp 이동+시간표시 확인
-  - **12/18 CM 로컬 구동 에러**:
-    - `ClassNotFoundException: java.lang.HashMap` → **`fccob01_sql.xml` p1001의 resultType이 `java.lang.HashMap`(잘못됨). `java.util.HashMap`으로 수정 필요**
-    - MyBatis가 resultType 클래스를 못 찾아서 DAO 빈 생성 실패 → fccob0000sS 빈 실패 → 그걸 주입받는 fcagb0100sS 등 연쇄 DI 에러
-  - 호출 체인: fcmam0100sC → fccom0000sS.selectTranLimitDt() → serviceClient → CM → fccob0000sS → fccob0000D → p1001 SQL
+  - **메서드명 주의**: MT/CM 모두 `getTranLimitDt`로 통일 (selectTranLimitDt 아님). DAO만 `selectTranLimitDt`
+  - 호출 체인: fcmam0100sC → fccom0000sS.getTranLimitDt() → serviceClient `/FCCOB0000I/getTranLimitDt` → CM fccob0000sS.getTranLimitDt → fccob0000D.selectTranLimitDt → p1001 SQL
   - CM fccob0000sS.getTranLimit 기존 2차 체크(10) — 안 건드림 (플랫폼 전체 체크용)
-  - Oracle HashMap 키 대소문자 주의: BLOCKSTARTDT vs blockStartDt → 로컬 디버깅으로 확인 필요
+  - Oracle HashMap 키 대소문자 주의: `AS blockStartDt` → 키가 `BLOCKSTARTDT`(대문자)일 가능성 높음. `AS "blockStartDt"` 큰따옴표 감싸면 대소문자 유지. 로컬 디버깅으로 확인 필요
 - [ ] fccrm0400r.jsp 본인인증: attcNum 초기화 이벤트 — 키패드 필드(frrNo, rrrNoFirstValue) input 이벤트 테스트
 - [ ] **fccrm0400r.jsp goneNext 플래그 검증 (PL 지시, 다음주 진행)**
   - **현재 코드 흐름**:

@@ -1340,3 +1340,139 @@ trLimDsc=='10' && wrsTrDsc=="00" → goMoAppHome() ✅ (기존 동작 유지)
 - [ ] 커밋 전 git diff로 테스트 코드가 안 남았는지 리뷰
 
 **세션 13 완료 기준**: DB 데이터 확인 쿼리 실행, 차단/해제 시나리오 테스트 통과, TR_LIM_OBJ_ID 값 확인, 디버깅 로그 전량 삭제 확인
+
+---
+
+## 세션 14: 디버깅 & 테스트 기본기
+
+> 목표: STS 브레이크포인트, 로그, SQL 대조, JSP 출력을 실전에서 쓸 수 있게 되기
+
+### 1. 브레이크포인트 디버깅 (STS) — 가장 강력한 방법
+
+#### 세팅 순서
+1. STS에서 소스 라인 왼쪽 여백(회색 부분) **더블클릭** → 파란 점 생김 (브레이크포인트)
+2. 서버를 **Debug 모드**로 실행 (**Run이 아님!**)
+   - Servers 탭 → 서버 우클릭 → **Debug** (벌레 모양 아이콘)
+   - 또는 상단 벌레 아이콘 클릭
+3. 브라우저에서 해당 화면 진입 → 브레이크포인트에서 코드가 멈춤
+4. STS가 **Debug Perspective로 전환할거냐** 물어보면 → Yes
+
+#### 로컬에서 화면 진입하는 방법
+
+**방법 A: PT(PC 브라우저 가능)로 진입**
+- 로컬 PT 서버 URL: `http://localhost:{PT포트}/servlet/FCMAM0100R.view`
+- PT는 PC 브라우저에서 동작하니까 가장 편함
+- 비교대출 메인 진입 → fcmam0100sC.goPage() 호출됨 → 브레이크포인트에서 멈춤
+
+**방법 B: MT(모바일웹)로 진입**
+- MT는 PC 브라우저에서 안 될 수 있음 (앱 전용 기능)
+- 로컬 MT가 띄워진다면: `http://localhost:{MT포트}/servlet/FCMAM0100R.view`
+- 안 되면 PT로 테스트
+
+**방법 C: 비교대출 메인까지 화면 이동이 복잡할 때**
+- 메인 → 대출 → 비교대출 순서로 화면 타고 들어가야 하는 경우
+- 브레이크포인트를 걸어놓고 화면을 타고 가면 해당 컨트롤러에 도달할 때 멈춤
+- URL 직접 치는 게 안 되면 화면 플로우대로 진입
+
+#### 멈췄을 때 확인하는 것
+
+| 단축키 | 동작 | 언제 쓰냐 |
+|--------|------|----------|
+| **F6** | 한 줄 실행 (Step Over) | 다음 줄로 넘기기 |
+| **F5** | 메서드 안으로 (Step Into) | getTranLimit 내부 보고 싶을 때 |
+| **F7** | 메서드 밖으로 (Step Return) | 안에 들어갔다가 나오기 |
+| **F8** | 계속 실행 (Resume) | 다음 브레이크포인트까지 |
+
+**Variables 탭** (가장 중요):
+- 현재 스코프의 모든 변수값이 트리 형태로 보임
+- `dataMap` 펼치면 → `in` → 각 key-value 확인 가능
+- `out` 펼치면 → `deny`, `trLimDsc` 등 결과값 확인
+
+**Expressions 탭** (직접 식 입력):
+- 탭 열기: Window → Show View → Expressions
+- 입력: `dataMap.getIn().getValue("trLimDsc")` → 바로 결과 보임
+- 입력: `dataMap.getOut().getValue("deny")` → deny 값 확인
+
+#### 실전 — 거래제한예약 디버깅에 적용
+
+```
+fcmam0100sC.java에 브레이크포인트 3개 걸기:
+
+① dataMap.getIn().setValue("trLimDsc", "40");
+   → 멈추면 Variables에서 dataMap.in 확인
+   → F6으로 넘기기
+
+② dataMap = fccom0000sS.getTranLimit(dataMap);
+   → F5 누르면 getTranLimit 내부로 들어감
+   → 1차 체크 결과, 2차 체크 결과 각각 확인 가능
+   → F7로 나오기
+
+③ if("Y".equals(dataMap.getOut().getValue("deny"))){
+   → Variables에서 deny 값 확인
+   → "Y"면 setPageId("deny") 쪽으로 감
+   → null/N이면 setPageId("default") 유지
+```
+
+### 2. 로그 — dev 서버 등 Debug 모드 불가할 때
+
+```java
+// ✅ 좋은 로그: 위치 + 변수명 + 값
+log.info("[TEST-40] goPage deny=" + dataMap.getOut().getValue("deny"));
+
+// ❌ 나쁜 로그: 뭐가 뭔지 모름
+log.info(dataMap.getOut().getValue("deny"));
+```
+
+**로그 규칙:**
+- 접두어 통일 `[TEST-40]` → 나중에 Ctrl+H (STS 전체 검색)로 한번에 찾아서 삭제
+- 변수명 같이 출력 → null이면 `deny=null`로 보여서 빈값과 구분 가능
+- **커밋 절대 금지** — 테스트 끝나면 반드시 삭제
+
+**로그 보는 곳:**
+- 로컬: STS Console 탭
+- dev: WAS 로그 파일 (서버 접속해서 tail -f)
+
+### 3. Oracle SQL — Java 결과 대조
+
+Java가 쿼리를 날리는 건 결국 SQL. 같은 조건으로 Oracle에서 직접 돌려보면 **Java 문제인지 데이터 문제인지** 바로 구분됨.
+
+| SQL 결과 | Java deny | 원인 |
+|---------|-----------|------|
+| 있음 | "Y" | **정상** |
+| 있음 | null | Java 파라미터 전달 문제 |
+| 없음 | null | 데이터 미등록 또는 기간 만료 |
+| 없음 | "Y" | 2차 체크(10번)에서 걸린 것 |
+
+### 4. JSP 화면 출력 — 프론트 값 확인
+
+```jsp
+<%-- 테스트 전용 (커밋 금지) --%>
+<div style="background:yellow;padding:10px;">
+  trLimDsc=${trLimDsc} | wrsTrDsc=${wrsTrDsc} | deny=${deny}
+</div>
+```
+화면 상단에 노란 박스로 서버가 넘긴 값이 바로 보임.
+
+### 5. 디버깅 사고 순서 — 문제 발생 시
+
+```
+① 입력값 확인 — 파라미터가 제대로 들어갔나?
+   → "40"이 들어가야 하는데 null이면 여기서 끝
+   → 도구: 브레이크포인트 Variables 또는 로그
+
+② DB 확인 — 데이터가 있나? 조건에 맞나?
+   → Oracle에서 같은 쿼리 돌려보기
+   → SYSDATE가 기간 안에 있는지 확인
+
+③ 처리 로직 — 분기를 제대로 타나?
+   → 브레이크포인트로 if문 진입 여부 확인
+   → 또는 if 안에 로그 넣기
+
+④ 출력값 확인 — 결과가 뭐로 나왔나?
+   → deny="Y"인데 화면이 안 바뀌면 setPageId 문제
+   → JSP에서 ${변수} 출력으로 확인
+```
+
+**이 순서대로만 따라가면 어디서 끊겼는지 10분 안에 찾을 수 있다**
+
+**세션 14 완료 기준**: 브레이크포인트로 Variables 확인, Expressions 사용, F5/F6/F7 단축키 구분, 로그 접두어 규칙, SQL 대조표 활용
